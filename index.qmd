@@ -1,0 +1,207 @@
+---
+title: "Predicting NBA Shot Outcomes"
+subtitle: "ST558 Final Project: Model Selection with tidymodels"
+author: "Ryan Mersereau"
+format:
+  html:
+    toc: true
+    code-fold: show
+editor: visual
+execute:
+  warning: false
+  message: false
+---
+
+## Introduction
+
+```{=html}
+<!-- TODO: Describe the data (you can adapt the Project 2 README / eda.qmd intro):
+     source (Kaggle NBA play-by-play, scraped from Basketball-Reference), the five
+     seasons 2015-16 to 2019-20, one row per field-goal attempt, ~1.1 million shots,
+     and the derived variables built in Project 2's data_prep.R. -->
+```
+
+The goal of this analysis is to predict whether a field-goal attempt is made or missed (`outcome`) using information that is known before the shot is taken. Two families of models are compared, classification trees and random forests, and the overall best model is later served through an API.
+
+### Variables
+
+| Variable | Type | Description |
+|------------------------|------------------------|------------------------|
+| `outcome` | categorical (response) | Make or Miss |
+| `shot_dist` | numeric | Shot distance in feet |
+| `shot_kind` | categorical | Jump shot, layup, dunk, or hook shot |
+| `shot_value` | categorical | 2-pt or 3-pt attempt |
+| `period` | categorical | Q1–Q4, with all overtimes grouped as OT |
+| `sec_left_period` | numeric | Seconds left in the period |
+| `score_margin` | numeric | Shooting team's lead before the shot (negative = trailing) |
+| `shooting_side` | categorical | Whether the shooting team was home or away |
+| `game_type` | categorical | Regular season or playoff game |
+
+`assisted` and `blocked` are deliberately left out. An assist is only recorded on a made basket and a block only on a missed one, so both variables are determined by the outcome itself. Using them would leak the answer into the model, and neither is known at the moment a shot is taken.
+
+## Data
+
+```{r}
+#| label: setup
+
+library(tidyverse)
+library(tidymodels)
+
+shots <- read_rds("data/nba_shots.rds")
+```
+
+Keep only the response and the predictors used in modeling.
+
+```{r}
+#| label: select-vars
+
+shots_model <- shots |>
+  select(outcome, shot_dist, shot_kind, shot_value, period,
+         sec_left_period, score_margin, shooting_side, game_type)
+
+glimpse(shots_model)
+```
+
+There are no missing values in these columns, so no imputation is needed.
+
+```{r}
+#| label: check-missing
+
+colSums(is.na(shots_model))
+```
+
+The two classes are fairly balanced: a little under half of all attempts are made.
+
+```{r}
+#| label: class-balance
+
+shots_model |>
+  count(outcome) |>
+  mutate(prop = n / sum(n))
+```
+
+### Subsampling
+
+The full data has over a million shots. Tuning random forests with 5-fold cross-validation over a grid of `mtry` values on all of them would take a very long time, so the modeling below uses a random sample of shots. 50,000 shots is still plenty to estimate make probabilities across the shot types, distances and game situations in the data.
+
+<!-- TODO: adjust n_sample if fitting is too slow / fast on your machine -->
+
+```{r}
+#| label: subsample
+
+set.seed(558)
+n_sample <- 50000
+
+shots_sample <- shots_model |>
+  slice_sample(n = n_sample)
+```
+
+## Train/Test Split
+
+The sample is split into 70% training and 30% test data, stratified on `outcome` so both sets keep the same make rate.
+
+```{r}
+#| label: split
+
+set.seed(558)
+shot_split <- initial_split(shots_sample, prop = 0.7, strata = outcome)
+shot_train <- training(shot_split)
+shot_test  <- testing(shot_split)
+
+shot_split
+```
+
+## Recipe
+
+Tree-based models handle factors and unscaled numeric predictors directly, so the recipe only needs to declare the response and predictors. No dummy variables or standardization are required.
+
+```{r}
+#| label: recipe
+
+shot_rec <- recipe(outcome ~ shot_dist + shot_kind + shot_value + period +
+                     sec_left_period + score_margin + shooting_side + game_type,
+                   data = shot_train)
+
+shot_rec
+```
+
+## Metric
+
+```{=html}
+<!-- TODO: explain in your own words why log loss was chosen. Points to make:
+     - Log loss scores the predicted probabilities, not only the predicted class.
+       It heavily penalizes confident predictions that turn out wrong.
+     - Accuracy only checks which side of 0.5 a probability falls on. With makes
+       around 46%, many models end up with similar accuracy but very different
+       probability quality.
+     - The API returns a probability that a shot is made, so getting those
+       probabilities right is what matters. -->
+```
+
+Models are compared with **log loss** (`mn_log_loss`). Accuracy is also computed for reference. `Make` is the first level of `outcome`, so yardstick treats it as the event of interest.
+
+```{r}
+#| label: metrics
+
+shot_metrics <- metric_set(mn_log_loss, accuracy)
+```
+
+## Cross-Validation Folds
+
+5-fold cross-validation on the training data is used to tune each model family.
+
+```{r}
+#| label: folds
+
+set.seed(558)
+shot_folds <- vfold_cv(shot_train, v = 5, strata = outcome)
+
+shot_folds
+```
+
+## Classification Tree
+
+```{=html}
+<!-- TODO: thorough explanation of what a classification tree is: recursive binary
+     splitting, how splits are chosen (e.g., Gini / node purity), predictions as the
+     class proportions in each terminal node, and why trees overfit if grown
+     deep, which is what the tuning parameters control. -->
+```
+
+```{r}
+#| label: tree-spec
+
+# TODO: model spec with tune() for cost_complexity and/or tree_depth,
+#       workflow, tuning grid, tune_grid(), collect_metrics(), select_best()
+```
+
+## Random Forest
+
+```{=html}
+<!-- TODO: thorough explanation of a random forest and how it relates to a single
+     tree: bootstrap samples, a random subset of mtry predictors at each split,
+     averaging many de-correlated trees to reduce variance, and why that helps
+     compared with one tree. -->
+```
+
+```{r}
+#| label: rf-spec
+
+# TODO: rand_forest(mtry = tune()) with the ranger engine, workflow, mtry grid
+#       (1 to 8 predictors), tune_grid(), collect_metrics(), select_best()
+```
+
+## Final Model Selection
+
+```{r}
+#| label: final-comparison
+
+# TODO: finalize_workflow() + last_fit(shot_split) for each best model,
+#       compare test-set metrics, declare a winner
+```
+
+```{r}
+#| label: final-fit
+
+# TODO: fit the winning workflow to the full data and save it for the API
+```
