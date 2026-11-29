@@ -12,8 +12,9 @@
 # Example code in package build process
 *-Ex.R
 
-# Output files from R CMD build
-/*.tar.gz
+# Docker image exports
+*.tar
+*.tar.gz
 
 # Output files from R CMD check
 /*.Rcheck/
@@ -40,8 +41,8 @@ vignettes/*.pdf
 .Renviron
 .env
 
-# pkgdown site
-docs/
+# Quarto render cache
+.quarto/
 
 # translation temp files
 po/*~
