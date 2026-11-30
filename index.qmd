@@ -15,7 +15,7 @@ execute:
 ## Introduction
 
 ```{=html}
-<!-- TODO: Describe the data (you can adapt the Project 2 README / eda.qmd intro):
+<!-- TODO: Describe the data (adapt the Project 2 README / eda.qmd intro):
      source (Kaggle NBA play-by-play, scraped from Basketball-Reference), the five
      seasons 2015-16 to 2019-20, one row per field-goal attempt, ~1.1 million shots,
      and the derived variables built in Project 2's data_prep.R. -->
@@ -84,7 +84,7 @@ shots_model |>
 
 The full data has over a million shots. Tuning random forests with 5-fold cross-validation over a grid of `mtry` values on all of them would take a very long time, so the modeling below uses a random sample of shots. 50,000 shots is still plenty to estimate make probabilities across the shot types, distances and game situations in the data.
 
-<!-- TODO: adjust n_sample if fitting is too slow / fast on your machine -->
+<!-- TODO: adjust n_sample if fitting is too slow / fast -->
 
 ```{r}
 #| label: subsample
@@ -128,7 +128,7 @@ shot_rec
 ## Metric
 
 ```{=html}
-<!-- TODO: explain in your own words why log loss was chosen. Points to make:
+<!-- TODO: explain why log loss was chosen. Points to make:
      - Log loss scores the predicted probabilities, not only the predicted class.
        It heavily penalizes confident predictions that turn out wrong.
      - Accuracy only checks which side of 0.5 a probability falls on. With makes
@@ -162,23 +162,119 @@ shot_folds
 ## Classification Tree
 
 ```{=html}
-<!-- TODO: thorough explanation of what a classification tree is: recursive binary
+<!-- TODO: Explanation of what a classification tree is: recursive binary
      splitting, how splits are chosen (e.g., Gini / node purity), predictions as the
      class proportions in each terminal node, and why trees overfit if grown
      deep, which is what the tuning parameters control. -->
 ```
 
+### Model Specification
+
+Two tuning parameters are tuned: `tree_depth`, the maximum number of splits from the root to any terminal node, and `cost_complexity`, the penalty that prunes away splits that don't improve the fit enough. `min_n`, the minimum number of shots a node must have to be split further, is fixed at 20.
+
 ```{r}
 #| label: tree-spec
 
-# TODO: model spec with tune() for cost_complexity and/or tree_depth,
-#       workflow, tuning grid, tune_grid(), collect_metrics(), select_best()
+tree_spec <- decision_tree(
+  cost_complexity = tune(),
+  tree_depth = tune(),
+  min_n = 20
+) |>
+  set_engine("rpart") |>
+  set_mode("classification")
+
+tree_wf <- workflow() |>
+  add_recipe(shot_rec) |>
+  add_model(tree_spec)
+```
+
+### Tuning Grid
+
+The grid crosses 7 values of `cost_complexity` (evenly spaced on the log10 scale from 0.00001 to 0.01) with 7 values of `tree_depth` (2 to 14), for 49 candidate trees.
+
+```{r}
+#| label: tree-grid
+
+tree_grid <- grid_regular(
+  cost_complexity(range = c(-5, -2)),
+  tree_depth(range = c(2, 14)),
+  levels = c(7, 7)
+)
+
+tree_grid
+```
+
+### Cross-Validation
+
+Each candidate tree is fit to four folds and evaluated on the fifth, rotating through all 5 folds.
+
+```{r}
+#| label: tree-tune
+
+tree_res <- tree_wf |>
+  tune_grid(
+    resamples = shot_folds,
+    grid = tree_grid,
+    metrics = shot_metrics
+  )
+```
+
+```{r}
+#| label: tree-results-plot
+
+tree_res |>
+  collect_metrics() |>
+  filter(.metric == "mn_log_loss") |>
+  ggplot(aes(x = tree_depth, y = mean, color = factor(signif(cost_complexity, 2)))) +
+  geom_line() +
+  geom_point() +
+  labs(
+    x = "Tree depth",
+    y = "Mean log loss (5-fold CV)",
+    color = "Cost complexity",
+    title = "Classification tree tuning results"
+  ) +
+  theme_minimal()
+```
+
+```{=html}
+<!-- TODO: describe the plot. What it shows:
+     - Log loss is lowest around depth 6. Past about depth 8, trees with little
+       pruning (cost_complexity 0.0001 and below) get much worse. That is
+       overfitting: deep trees fit noise in the training folds.
+     - cost_complexity 0.00032 stays near the minimum at every depth because the
+       pruning stops the tree from growing more splits than it needs.
+     - cost_complexity 0.001 and above is a flat line around 0.66. The penalty
+       prunes the tree down to a few splits, so the depth limit never matters. -->
+```
+
+The five best combinations by log loss:
+
+```{r}
+#| label: tree-best
+
+tree_res |>
+  show_best(metric = "mn_log_loss", n = 5)
+
+tree_best <- tree_res |>
+  select_best(metric = "mn_log_loss")
+
+tree_best
+```
+
+For reference, a model that predicts the overall make rate (about 46%) for every shot has a log loss of about 0.69. The best tree's improvement on that is modest. Whether a shot goes in has a lot of randomness that these predictors can't capture.
+
+```{r}
+#| label: tree-final-wf
+
+tree_final_wf <- tree_wf |>
+  finalize_workflow(tree_best)
 ```
 
 ## Random Forest
 
 ```{=html}
-<!-- TODO: thorough explanation of a random forest and how it relates to a single
+<!-- TODO: Explanation of a random forest and how it relates to a single
      tree: bootstrap samples, a random subset of mtry predictors at each split,
      averaging many de-correlated trees to reduce variance, and why that helps
      compared with one tree. -->
