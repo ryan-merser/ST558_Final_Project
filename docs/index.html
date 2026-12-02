@@ -146,10 +146,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 
 <section id="introduction" class="level2">
 <h2 class="anchored" data-anchor-id="introduction">Introduction</h2>
-<!-- TODO: Describe the data (adapt the Project 2 README / eda.qmd intro):
-     source (Kaggle NBA play-by-play, scraped from Basketball-Reference), the five
-     seasons 2015-16 to 2019-20, one row per field-goal attempt, ~1.1 million shots,
-     and the derived variables built in Project 2's data_prep.R. -->
+<p>The data come from the <a href="https://www.kaggle.com/datasets/schmadam97/nba-playbyplay-data-20182019">NBA Play-by-Play Data</a> set on Kaggle, which records every play of every game scraped from Basketball-Reference. The play-by-play data is reduced to around ~1.1 million shots in <code>nba_shots.rds</code>. Five full seasons from 2015-16 through 2019-20 are reduced to one row per <strong>field-goal attempt</strong>, keeping the useful columns, and adding derived variables such as shot value, shot kind, and the score margin from the shooting team’s point of view.</p>
 <p>The goal of this analysis is to predict whether a field-goal attempt is made or missed (<code>outcome</code>) using information that is known before the shot is taken. Two families of models are compared, classification trees and random forests, and the overall best model is later served through an API.</p>
 <section id="variables" class="level3">
 <h3 class="anchored" data-anchor-id="variables">Variables</h3>
@@ -234,9 +231,10 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <summary>Code</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>shots_model <span class="ot">&lt;-</span> shots <span class="sc">|&gt;</span></span>
 <span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">select</span>(outcome, shot_dist, shot_kind, shot_value, period,</span>
-<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>         sec_left_period, score_margin, shooting_side, game_type)</span>
-<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a><span class="fu">glimpse</span>(shots_model)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>         sec_left_period, score_margin, shooting_side, game_type) <span class="sc">|&gt;</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">score_margin =</span> <span class="fu">as.numeric</span>(score_margin))</span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a><span class="fu">glimpse</span>(shots_model)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output cell-output-stdout">
 <pre><code>Rows: 1,106,904
@@ -247,7 +245,7 @@ $ shot_kind       &lt;fct&gt; Layup, Jump Shot, Jump Shot, Jump Shot, Jump Shot,
 $ shot_value      &lt;fct&gt; 2-pt, 2-pt, 2-pt, 2-pt, 2-pt, 2-pt, 2-pt, 2-pt, 3-pt, …
 $ period          &lt;fct&gt; Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1, Q1…
 $ sec_left_period &lt;dbl&gt; 701, 681, 660, 644, 627, 613, 601, 569, 562, 552, 530,…
-$ score_margin    &lt;int&gt; 0, 0, -2, 0, -2, 2, -2, -1, 1, -4, -4, 4, -4, 2, -4, 4…
+$ score_margin    &lt;dbl&gt; 0, 0, -2, 0, -2, 2, -2, -1, 1, -4, -4, 4, -4, 2, -4, 4…
 $ shooting_side   &lt;fct&gt; Away, Away, Home, Away, Home, Away, Home, Home, Away, …
 $ game_type       &lt;fct&gt; Regular, Regular, Regular, Regular, Regular, Regular, …</code></pre>
 </div>
@@ -283,8 +281,7 @@ sec_left_period    score_margin   shooting_side       game_type
 </div>
 <section id="subsampling" class="level3">
 <h3 class="anchored" data-anchor-id="subsampling">Subsampling</h3>
-<p>The full data has over a million shots. Tuning random forests with 5-fold cross-validation over a grid of <code>mtry</code> values on all of them would take a very long time, so the modeling below uses a random sample of shots. 50,000 shots is still plenty to estimate make probabilities across the shot types, distances and game situations in the data.</p>
-<!-- TODO: adjust n_sample if fitting is too slow / fast -->
+<p>The full data has over a million shots. Tuning random forests with 5-fold cross-validation over a grid of <code>mtry</code> values on all of them would take a very long time, so the modeling below uses a random sample of shots. 50,000 shots is still enough to estimate make probabilities across the shot types, distances and game situations in the data.</p>
 <div class="cell">
 <details open="" class="code-fold">
 <summary>Code</summary>
@@ -332,14 +329,8 @@ sec_left_period    score_margin   shooting_side       game_type
 </section>
 <section id="metric" class="level2">
 <h2 class="anchored" data-anchor-id="metric">Metric</h2>
-<!-- TODO: explain why log loss was chosen. Points to make:
-     - Log loss scores the predicted probabilities, not only the predicted class.
-       It heavily penalizes confident predictions that turn out wrong.
-     - Accuracy only checks which side of 0.5 a probability falls on. With makes
-       around 46%, many models end up with similar accuracy but very different
-       probability quality.
-     - The API returns a probability that a shot is made, so getting those
-       probabilities right is what matters. -->
+<p>Here we choose Log loss as our metric. This is a common selection for a binary response (miss or make) because it heavily penalizes confident predictions that turn out wrong. It also scores the predicted probabilities, not only the predicted class.</p>
+<p>Accuracy only checks which side of 0.5 a probability falls on, and since makes are around 46%, many models may end up with a similar accuracy but very different probability quality. The API will return a probability that a shot is made, so getting these probabilities estimated accurately is important.</p>
 <p>Models are compared with <strong>log loss</strong> (<code>mn_log_loss</code>). Accuracy is also computed for reference. <code>Make</code> is the first level of <code>outcome</code>, so yardstick treats it as the event of interest.</p>
 <div class="cell">
 <details open="" class="code-fold">
@@ -374,10 +365,7 @@ sec_left_period    score_margin   shooting_side       game_type
 </section>
 <section id="classification-tree" class="level2">
 <h2 class="anchored" data-anchor-id="classification-tree">Classification Tree</h2>
-<!-- TODO: Explanation of what a classification tree is: recursive binary
-     splitting, how splits are chosen (e.g., Gini / node purity), predictions as the
-     class proportions in each terminal node, and why trees overfit if grown
-     deep, which is what the tuning parameters control. -->
+<p>A classification tree is a supervised learning method used to predict catergorical outcomes (here the outcome is whether a shot is made or missed). It uses recursive binary splitting, meaning it repeatedly diveides data into two groups based on the selected predictor variables. We want our splits to maximize node purity, which measures how mixed the classes are within a node. Once the tree is built, observations travel down branches until reaching a terminal node (leaf), and predictions are based on the class proportions within that node, with the majority class being the predicted outcome. If a tree grows too deep, it can overfit by memorizing noise and random patterns, so tuning parameters help us find a balanced model taking complexity and prediction power into account.</p>
 <section id="model-specification" class="level3">
 <h3 class="anchored" data-anchor-id="model-specification">Model Specification</h3>
 <p>Two tuning parameters are tuned: <code>tree_depth</code>, the maximum number of splits from the root to any terminal node, and <code>cost_complexity</code>, the penalty that prunes away splits that don’t improve the fit enough. <code>min_n</code>, the minimum number of shots a node must have to be split further, is fixed at 20.</p>
@@ -469,14 +457,7 @@ sec_left_period    score_margin   shooting_side       game_type
 </div>
 </div>
 </div>
-<!-- TODO: describe the plot. What it shows:
-     - Log loss is lowest around depth 6. Past about depth 8, trees with little
-       pruning (cost_complexity 0.0001 and below) get much worse. That is
-       overfitting: deep trees fit noise in the training folds.
-     - cost_complexity 0.00032 stays near the minimum at every depth because the
-       pruning stops the tree from growing more splits than it needs.
-     - cost_complexity 0.001 and above is a flat line around 0.66. The penalty
-       prunes the tree down to a few splits, so the depth limit never matters. -->
+<p>From this plot: - Log loss is lowest around depth 6. Past about depth 8, trees with little pruning (cost_complexity 0.0001 and below) get much worse. That is overfitting: deep trees fit noise in the training folds. - cost_complexity 0.00032 stays near the minimum at every depth because the pruning stops the tree from growing more splits than it needs. - cost_complexity 0.001 and above is a flat line around 0.66. The penalty prunes the tree down to a few splits, so the depth limit doesn’t matter.</p>
 <p>The five best combinations by log loss:</p>
 <div class="cell">
 <details open="" class="code-fold">
@@ -520,6 +501,7 @@ sec_left_period    score_margin   shooting_side       game_type
 </section>
 <section id="random-forest" class="level2">
 <h2 class="anchored" data-anchor-id="random-forest">Random Forest</h2>
+<p>A random forest is an ensemble learning method that combines many decision trees to make predictions. Unlike a basic classification tree, which uses one tree, a random forest builds multiple trees using different bootstrap samples of the training data and random subsets of predictor variables at each split. Each tree makes its own prediction, and the forest combines them using majority voting (classification) or averaging (regression). We use random forests because they generally reduce variance and over fitting compared to a single deep tree, improving predictive accuracy and generalization. They are also more robust to noise and small changes in the training data.</p>
 <p>The tuning parameter is <code>mtry</code>, the number of predictors randomly chosen as split candidates at each split. Each forest has 300 trees. <code>min_n</code>, the minimum number of shots a node must have to be split further, is fixed at 100. Terminal nodes therefore hold enough shots to give stable make probabilities, rather than near-0 or near-1 probabilities from a handful of shots.</p>
 <div class="cell">
 <details open="" class="code-fold">
@@ -537,11 +519,7 @@ sec_left_period    score_margin   shooting_side       game_type
 <span id="cb25-11"><a href="#cb25-11" aria-hidden="true" tabindex="-1"></a>  <span class="fu">add_model</span>(rf_spec)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 </div>
-<!-- TODO: with min_n = 10 (ranger's default
-     for probability forests), the best CV log loss was about the same (0.647 at
-     mtry = 2). However, log loss climbed to 0.686 at mtry = 8, because deep trees
-     that all split on the strongest predictors overfit. min_n = 100 keeps every
-     mtry value between 0.646 and 0.653. -->
+<p>With min_n = 10 (ranger’s default for probability forests), the best CV log loss was about the same (0.647 at mtry = 2). However, log loss climbed to 0.686 at mtry = 8, because deep trees that all split on the strongest predictors overfit. min_n = 100 keeps every mtry value between 0.646 and 0.653.</p>
 <section id="tuning-grid-1" class="level3">
 <h3 class="anchored" data-anchor-id="tuning-grid-1">Tuning Grid</h3>
 <p>There are 8 predictors, so <code>mtry</code> can range from 1 (each split considers one randomly chosen predictor) to 8 (every split considers all predictors, which is bagging).</p>
@@ -606,14 +584,7 @@ sec_left_period    score_margin   shooting_side       game_type
 </div>
 </div>
 </div>
-<!-- TODO: describe the plot. What it shows:
-     - Log loss is lowest at mtry = 2 and rises slowly as mtry grows.
-     - mtry = 1 is a bit worse: each split is forced onto one random predictor,
-       even a weak one.
-     - Larger mtry values let the strongest predictors (shot_dist, shot_kind)
-       win almost every split, so the trees look alike. Averaging similar trees
-       reduces variance less, which is the reason for random forests over
-       bagging (mtry = 8). -->
+<p>This plot shows: - Log loss is lowest at mtry = 2 and rises slowly as mtry grows. - mtry = 1 is a bit worse: each split is forced onto one random predictor, even a weak one. - Larger mtry values let the strongest predictors (shot_dist, shot_kind) win almost every split, so the trees look alike. Averaging similar trees reduces variance less, which is the reason for random forests over bagging (mtry = 8).</p>
 <p>The five best values of <code>mtry</code> by log loss:</p>
 <div class="cell">
 <details open="" class="code-fold">
@@ -726,11 +697,7 @@ sec_left_period    score_margin   shooting_side       game_type
 <pre><code>[1] "Random forest"</code></pre>
 </div>
 </div>
-<!-- TODO: declare the winner. On the 50,000-shot sample, the
-     random forest edged out the tree (log loss 0.645 vs 0.646, accuracy 62.7%
-     vs 62.5%). Worth saying: the two are nearly tied, which fits the CV results
-     and suggests most of the signal comes from a few strong predictors
-     (shot distance and shot kind) that a single tree already captures. -->
+<p>On the 50,000-shot sample, the random forest edged out the tree (log loss 0.645 vs 0.646, accuracy 62.7% vs 62.5%). The two models are nearly tied, which fits the CV results and suggests most of the signal comes from a few strong predictors (shot distance and shot kind) that a single tree already captures.</p>
 <p>The overall winner is the <strong>random forest</strong>, with a test-set log loss of 0.6448.</p>
 </section>
 <section id="final-model" class="level3">

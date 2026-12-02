@@ -14,12 +14,7 @@ execute:
 
 ## Introduction
 
-```{=html}
-<!-- TODO: Describe the data (adapt the Project 2 README / eda.qmd intro):
-     source (Kaggle NBA play-by-play, scraped from Basketball-Reference), the five
-     seasons 2015-16 to 2019-20, one row per field-goal attempt, ~1.1 million shots,
-     and the derived variables built in Project 2's data_prep.R. -->
-```
+The data come from the [NBA Play-by-Play Data](https://www.kaggle.com/datasets/schmadam97/nba-playbyplay-data-20182019) set on Kaggle, which records every play of every game scraped from Basketball-Reference. The play-by-play data is reduced to around ~1.1 million shots in `nba_shots.rds`. Five full seasons from 2015-16 through 2019-20 are reduced to one row per **field-goal attempt**, keeping the useful columns, and adding derived variables such as shot value, shot kind, and the score margin from the shooting team's point of view.
 
 The goal of this analysis is to predict whether a field-goal attempt is made or missed (`outcome`) using information that is known before the shot is taken. Two families of models are compared, classification trees and random forests, and the overall best model is later served through an API.
 
@@ -57,7 +52,8 @@ Keep only the response and the predictors used in modeling.
 
 shots_model <- shots |>
   select(outcome, shot_dist, shot_kind, shot_value, period,
-         sec_left_period, score_margin, shooting_side, game_type)
+         sec_left_period, score_margin, shooting_side, game_type) |>
+  mutate(score_margin = as.numeric(score_margin))
 
 glimpse(shots_model)
 ```
@@ -82,9 +78,7 @@ shots_model |>
 
 ### Subsampling
 
-The full data has over a million shots. Tuning random forests with 5-fold cross-validation over a grid of `mtry` values on all of them would take a very long time, so the modeling below uses a random sample of shots. 50,000 shots is still plenty to estimate make probabilities across the shot types, distances and game situations in the data.
-
-<!-- TODO: adjust n_sample if fitting is too slow / fast -->
+The full data has over a million shots. Tuning random forests with 5-fold cross-validation over a grid of `mtry` values on all of them would take a very long time, so the modeling below uses a random sample of shots. 50,000 shots is still enough to estimate make probabilities across the shot types, distances and game situations in the data.
 
 ```{r}
 #| label: subsample
@@ -127,16 +121,9 @@ shot_rec
 
 ## Metric
 
-```{=html}
-<!-- TODO: explain why log loss was chosen. Points to make:
-     - Log loss scores the predicted probabilities, not only the predicted class.
-       It heavily penalizes confident predictions that turn out wrong.
-     - Accuracy only checks which side of 0.5 a probability falls on. With makes
-       around 46%, many models end up with similar accuracy but very different
-       probability quality.
-     - The API returns a probability that a shot is made, so getting those
-       probabilities right is what matters. -->
-```
+Here we choose Log loss as our metric. This is a common selection for a binary response (miss or make) because it heavily penalizes confident predictions that turn out wrong. It also scores the predicted probabilities, not only the predicted class. 
+
+Accuracy only checks which side of 0.5 a probability falls on, and since makes are around 46%, many models may end up with a similar accuracy but very different probability quality. The API will return a probability that a shot is made, so getting these probabilities estimated accurately is important.
 
 Models are compared with **log loss** (`mn_log_loss`). Accuracy is also computed for reference. `Make` is the first level of `outcome`, so yardstick treats it as the event of interest.
 
@@ -161,12 +148,7 @@ shot_folds
 
 ## Classification Tree
 
-```{=html}
-<!-- TODO: Explanation of what a classification tree is: recursive binary
-     splitting, how splits are chosen (e.g., Gini / node purity), predictions as the
-     class proportions in each terminal node, and why trees overfit if grown
-     deep, which is what the tuning parameters control. -->
-```
+A classification tree is a supervised learning method used to predict catergorical outcomes (here the outcome is whether a shot is made or missed). It uses recursive binary splitting, meaning it repeatedly diveides data into two groups based on the selected predictor variables. We want our splits to maximize node purity, which measures how mixed the classes are within a node. Once the tree is built, observations travel down branches until reaching a terminal node (leaf), and predictions are based on the class proportions within that node, with the majority class being the predicted outcome. If a tree grows too deep, it can overfit by memorizing noise and random patterns, so tuning parameters help us find a balanced model taking complexity and prediction power into account.
 
 ### Model Specification
 
@@ -237,16 +219,15 @@ tree_res |>
   theme_minimal()
 ```
 
-```{=html}
-<!-- TODO: describe the plot. What it shows:
+From this plot: 
      - Log loss is lowest around depth 6. Past about depth 8, trees with little
        pruning (cost_complexity 0.0001 and below) get much worse. That is
        overfitting: deep trees fit noise in the training folds.
      - cost_complexity 0.00032 stays near the minimum at every depth because the
        pruning stops the tree from growing more splits than it needs.
      - cost_complexity 0.001 and above is a flat line around 0.66. The penalty
-       prunes the tree down to a few splits, so the depth limit never matters. -->
-```
+       prunes the tree down to a few splits, so the depth limit doesn't matter. 
+
 
 The five best combinations by log loss:
 
@@ -273,6 +254,8 @@ tree_final_wf <- tree_wf |>
 
 ## Random Forest
 
+A random forest is an ensemble learning method that combines many decision trees to make predictions. Unlike a basic classification tree, which uses one tree, a random forest builds multiple trees using different bootstrap samples of the training data and random subsets of predictor variables at each split. Each tree makes its own prediction, and the forest combines them using majority voting (classification) or averaging (regression). We use random forests because they generally reduce variance and over fitting compared to a single deep tree, improving predictive accuracy and generalization. They are also more robust to noise and small changes in the training data.
+
 The tuning parameter is `mtry`, the number of predictors randomly chosen as split candidates at each split. Each forest has 300 trees. `min_n`, the minimum number of shots a node must have to be split further, is fixed at 100. Terminal nodes therefore hold enough shots to give stable make probabilities, rather than near-0 or near-1 probabilities from a handful of shots.
 
 ```{r}
@@ -291,11 +274,7 @@ rf_wf <- workflow() |>
   add_model(rf_spec)
 ```
 
-<!-- TODO: with min_n = 10 (ranger's default
-     for probability forests), the best CV log loss was about the same (0.647 at
-     mtry = 2). However, log loss climbed to 0.686 at mtry = 8, because deep trees
-     that all split on the strongest predictors overfit. min_n = 100 keeps every
-     mtry value between 0.646 and 0.653. -->
+With min_n = 10 (ranger's default for probability forests), the best CV log loss was about the same (0.647 at mtry = 2). However, log loss climbed to 0.686 at mtry = 8, because deep trees that all split on the strongest predictors overfit. min_n = 100 keeps every mtry value between 0.646 and 0.653.
 
 ### Tuning Grid
 
@@ -341,14 +320,14 @@ rf_res |>
   theme_minimal()
 ```
 
-<!-- TODO: describe the plot. What it shows:
+This plot shows:
      - Log loss is lowest at mtry = 2 and rises slowly as mtry grows.
      - mtry = 1 is a bit worse: each split is forced onto one random predictor,
        even a weak one.
      - Larger mtry values let the strongest predictors (shot_dist, shot_kind)
        win almost every split, so the trees look alike. Averaging similar trees
        reduces variance less, which is the reason for random forests over
-       bagging (mtry = 8). -->
+       bagging (mtry = 8).
 
 The five best values of `mtry` by log loss:
 
@@ -419,11 +398,7 @@ final_wf <- if (winner == "Random forest") rf_final_wf else tree_final_wf
 winner
 ```
 
-<!-- TODO: declare the winner. On the 50,000-shot sample, the
-     random forest edged out the tree (log loss 0.645 vs 0.646, accuracy 62.7%
-     vs 62.5%). Worth saying: the two are nearly tied, which fits the CV results
-     and suggests most of the signal comes from a few strong predictors
-     (shot distance and shot kind) that a single tree already captures. -->
+On the 50,000-shot sample, the random forest edged out the tree (log loss 0.645 vs 0.646, accuracy 62.7% vs 62.5%). The two models are nearly tied, which fits the CV results and suggests most of the signal comes from a few strong predictors (shot distance and shot kind) that a single tree already captures. 
 
 The overall winner is the **`r tolower(winner)`**, with a test-set log loss of `r round(test_results$mn_log_loss[1], 4)`.
 
