@@ -273,18 +273,102 @@ tree_final_wf <- tree_wf |>
 
 ## Random Forest
 
-```{=html}
-<!-- TODO: Explanation of a random forest and how it relates to a single
-     tree: bootstrap samples, a random subset of mtry predictors at each split,
-     averaging many de-correlated trees to reduce variance, and why that helps
-     compared with one tree. -->
-```
+The tuning parameter is `mtry`, the number of predictors randomly chosen as split candidates at each split. Each forest has 300 trees. `min_n`, the minimum number of shots a node must have to be split further, is fixed at 100. Terminal nodes therefore hold enough shots to give stable make probabilities, rather than near-0 or near-1 probabilities from a handful of shots.
 
 ```{r}
 #| label: rf-spec
 
-# TODO: rand_forest(mtry = tune()) with the ranger engine, workflow, mtry grid
-#       (1 to 8 predictors), tune_grid(), collect_metrics(), select_best()
+rf_spec <- rand_forest(
+  mtry = tune(),
+  trees = 300,
+  min_n = 100
+) |>
+  set_engine("ranger", num.threads = parallel::detectCores()) |>
+  set_mode("classification")
+
+rf_wf <- workflow() |>
+  add_recipe(shot_rec) |>
+  add_model(rf_spec)
+```
+
+<!-- TODO: with min_n = 10 (ranger's default
+     for probability forests), the best CV log loss was about the same (0.647 at
+     mtry = 2). However, log loss climbed to 0.686 at mtry = 8, because deep trees
+     that all split on the strongest predictors overfit. min_n = 100 keeps every
+     mtry value between 0.646 and 0.653. -->
+
+### Tuning Grid
+
+There are 8 predictors, so `mtry` can range from 1 (each split considers one randomly chosen predictor) to 8 (every split considers all predictors, which is bagging).
+
+```{r}
+#| label: rf-grid
+
+rf_grid <- tibble(mtry = 1:8)
+
+rf_grid
+```
+
+### Cross-Validation
+
+```{r}
+#| label: rf-tune
+
+rf_res <- rf_wf |>
+  tune_grid(
+    resamples = shot_folds,
+    grid = rf_grid,
+    metrics = shot_metrics
+  )
+```
+
+```{r}
+#| label: rf-results-plot
+
+rf_res |>
+  collect_metrics() |>
+  filter(.metric == "mn_log_loss") |>
+  ggplot(aes(x = mtry, y = mean)) +
+  geom_line() +
+  geom_point() +
+  geom_errorbar(aes(ymin = mean - std_err, ymax = mean + std_err), width = 0.15) +
+  scale_x_continuous(breaks = 1:8) +
+  labs(
+    x = "mtry (predictors considered at each split)",
+    y = "Mean log loss (5-fold CV)",
+    title = "Random forest tuning results"
+  ) +
+  theme_minimal()
+```
+
+<!-- TODO: describe the plot. What it shows:
+     - Log loss is lowest at mtry = 2 and rises slowly as mtry grows.
+     - mtry = 1 is a bit worse: each split is forced onto one random predictor,
+       even a weak one.
+     - Larger mtry values let the strongest predictors (shot_dist, shot_kind)
+       win almost every split, so the trees look alike. Averaging similar trees
+       reduces variance less, which is the reason for random forests over
+       bagging (mtry = 8). -->
+
+The five best values of `mtry` by log loss:
+
+```{r}
+#| label: rf-best
+
+rf_res |>
+  show_best(metric = "mn_log_loss", n = 5)
+
+rf_best <- rf_res |>
+  select_best(metric = "mn_log_loss")
+
+rf_best
+```
+
+```{r}
+#| label: rf-final-wf
+
+rf_final_wf <- rf_wf |>
+  finalize_workflow(rf_best)
 ```
 
 ## Final Model Selection
