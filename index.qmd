@@ -373,15 +373,98 @@ rf_final_wf <- rf_wf |>
 
 ## Final Model Selection
 
+### Test Set Comparison
+
+The best tree and the best random forest are each refit to the full training set and evaluated once on the held-out test set with `last_fit()`. The test set was not used in any tuning, so this is a fair comparison of how each model does on new shots.
+
+```{r}
+#| label: final-last-fit
+
+set.seed(558)
+tree_last <- tree_final_wf |>
+  last_fit(shot_split, metrics = shot_metrics)
+
+rf_last <- rf_final_wf |>
+  last_fit(shot_split, metrics = shot_metrics)
+```
+
 ```{r}
 #| label: final-comparison
 
-# TODO: finalize_workflow() + last_fit(shot_split) for each best model,
-#       compare test-set metrics, declare a winner
+test_results <- bind_rows(
+  "Classification tree" = collect_metrics(tree_last),
+  "Random forest"       = collect_metrics(rf_last),
+  .id = "model"
+) |>
+  select(model, .metric, .estimate) |>
+  pivot_wider(names_from = .metric, values_from = .estimate) |>
+  arrange(mn_log_loss)
+
+test_results |>
+  knitr::kable(
+    digits = 4,
+    col.names = c("Model", "Accuracy", "Log loss")
+  )
 ```
+
+The winner is the model with the lower test-set log loss.
+
+```{r}
+#| label: final-winner
+
+winner <- test_results$model[1]
+
+final_wf <- if (winner == "Random forest") rf_final_wf else tree_final_wf
+
+winner
+```
+
+<!-- TODO: declare the winner. On the 50,000-shot sample, the
+     random forest edged out the tree (log loss 0.645 vs 0.646, accuracy 62.7%
+     vs 62.5%). Worth saying: the two are nearly tied, which fits the CV results
+     and suggests most of the signal comes from a few strong predictors
+     (shot distance and shot kind) that a single tree already captures. -->
+
+The overall winner is the **`r tolower(winner)`**, with a test-set log loss of `r round(test_results$mn_log_loss[1], 4)`.
+
+### Final Model
+
+The winning workflow, with its tuned parameters, is now fit to the **entire** data set: all `r format(nrow(shots_model), big.mark = ",")` shots, not only the sample used for tuning. This is the model the API will use.
 
 ```{r}
 #| label: final-fit
 
-# TODO: fit the winning workflow to the full data and save it for the API
+set.seed(558)
+final_fit <- final_wf |>
+  fit(data = shots_model)
+
+final_fit
+```
+
+The fitted model is saved so the API can load it instead of refitting every time it starts. `bundle()` prepares the model to be saved and loaded in a new R session, and `unbundle()` restores it on the API side.
+
+```{r}
+#| label: save-model
+
+library(bundle)
+
+dir.create("model", showWarnings = FALSE)
+
+final_fit |>
+  bundle() |>
+  saveRDS("model/final_model.rds")
+```
+
+As a check, reload the saved model and predict the first few shots in the data:
+
+```{r}
+#| label: check-saved-model
+
+reloaded <- readRDS("model/final_model.rds") |>
+  unbundle()
+
+shots_model |>
+  slice_head(n = 5) |>
+  bind_cols(predict(reloaded, new_data = slice_head(shots_model, n = 5), type = "prob")) |>
+  select(outcome, shot_dist, shot_kind, .pred_Make, .pred_Miss)
 ```
