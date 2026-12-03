@@ -1,0 +1,11 @@
+# Files Docker doesn't need when building the image.
+# Most important: the saved image .tar, which would otherwise be sent to
+# Docker on every rebuild.
+*.tar
+*.tar.gz
+.git
+.Rproj.user
+.quarto
+docs
+*_cache
+*_files

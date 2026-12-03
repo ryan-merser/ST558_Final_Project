@@ -131,7 +131,8 @@ function(res,
   )
 }
 
-# Example calls (with the API running on port 8000):
+# Example calls (with the API running on port 8000, as in the Docker container):
+# If using RStudios 'Run API' button, replace 8000 with the port it shows
 #
 # 1. All defaults (an average jump shot from about 13 feet):
 #    http://localhost:8000/pred
